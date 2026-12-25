@@ -1,6 +1,6 @@
 # TeamBoard
 
-TeamBoard is an internal announcements portal built with Next.js 16 and TypeScript. Phase 3 provides the data layer. The starter page remains in place. Sign-in, APIs and the announcement UI are still to come.
+TeamBoard is an internal announcements portal built with Next.js 16 and TypeScript. Registration, sign-in and sign-out work. The protected home page shows the signed-in name and role. Announcements are currently seed data only.
 
 ## Set up a development database
 
@@ -8,16 +8,33 @@ TeamBoard is an internal announcements portal built with Next.js 16 and TypeScri
 2. Copy `.env.example` to `.env` in the project root. On PowerShell use `Copy-Item .env.example .env` only if `.env` does not already exist. Copy the two connection strings for the same branch, role and database with TLS enabled.
    - `DATABASE_URL` uses the pooled host (`-pooler`) for application queries and seeding.
    - `DIRECT_URL` uses the direct host for Prisma migrations.
-3. From the repository root, run the following commands. Use `npm.cmd` in PowerShell if script execution is restricted.
+3. Set the authentication variables in the same ignored `.env` before building or running the app.
+   - `NEXTAUTH_URL` is the exact site origin, normally `http://localhost:3000`. Use the same address in your browser. Set the canonical HTTPS origin for a deployment.
+   - `AUTH_SECRET` protects Auth.js sessions. Generate a random value of at least 32 characters.
+   - `ADMIN_ACCESS_CODE` gates Admin registration. Generate an independent random value of at least 32 characters. A missing code, a code shorter than 32 characters after trimming, or reuse of `AUTH_SECRET` disables Admin registration. Employees can still register without a code.
+
+   A password manager can generate two independent 43-character alphanumeric values. Keep both server-side. Never use demo passwords or commit secrets.
+4. From the repository root, run the following commands. Use `npm.cmd` in PowerShell if script execution is restricted.
 
 ```sh
 npm ci
 npm run db:validate
 npm run db:migrate
 npm run db:status
+npm run dev
 ```
 
 `db:migrate` applies the checked-in SQL with `prisma migrate deploy`. It requires no shadow database. Review the target before applying migrations. Keep the migration history in Git and never commit real environment files or expose these values through `NEXT_PUBLIC_*`.
+
+## Try authentication
+
+Open `/register` to create an Employee account without an invitation. For Admin, select Admin and enter the local access code. The server checks the code before storing the account. Sign in at `/login`, verify the role on `/`, then sign out. Alternatively, seed the demo accounts below and sign in with one of their email addresses.
+
+The JSON endpoint `POST /api/register` requires the configured origin and limits the body to 8 KiB. The database enforces email uniqueness even for concurrent submissions. Auth.js Credentials verifies passwords against Prisma. Auth.js handles CSRF protection, cookies and encrypted JWT sessions without session tables or a database adapter.
+
+**Session lifetime and roles.** Each JWT expires after eight hours. Reading the session through the Auth.js session endpoint can renew it without reloading the role from PostgreSQL. A stale role can therefore persist beyond the original eight hours. Logout clears the current browser's session cookie. There is no centralized JWT revocation, so other copies of a valid token remain usable until expiry. In Phase 5, sensitive Admin operations will check the user's current role in the database before granting access.
+
+**Before public deployment**, add shared rate limiting across all instances for login and registration. No rate limiter is included. Anyone who can reach this demo can register as an Employee, and duplicate registration can reveal account existence. Restrict membership with invitations, verify email ownership and replace the shared Admin code with controlled provisioning. Never deploy the seeded accounts publicly or expose real internal data in the demo.
 
 ## Optional demo data
 
@@ -38,7 +55,7 @@ The development password for all three accounts is `Demo-Board-2026!`. Each pass
 - PostgreSQL enforces normalized, unique emails and the author relationship. A timestamp index supports both chronological sort directions. The initial migration adds an email check alongside Prisma's unique index.
 - Prisma 7 uses the PostgreSQL adapter. Server code imports `prisma` from `@/lib/prisma` to reuse the connection pool during development reloads.
 - Prisma CLI 7.10.1 pins vulnerable transitive dependencies. The scoped npm overrides use `effect@3.22.6` for [regex denial of service](https://github.com/advisories/GHSA-7589-6fvf-x4pw) and `mysql2@3.27.0` for [SQL injection](https://github.com/advisories/GHSA-f763-mv98-7rv9). Remove each override when an upgraded CLI resolves a patched version on its own and a clean install, audit and Prisma checks pass.
-- Zod validates account fields and announcement content. Admin authorization and author identity must come from trusted server logic. Passwords use Node's asynchronous scrypt with a random salt and timing-safe comparison.
+- Zod validates account fields and announcement content. Passwords use Node's asynchronous scrypt with a random salt and timing-safe comparison.
 - `npm ci` generates the ignored Prisma client via `postinstall`, including on Vercel. Install dev dependencies during the build. Regenerate after schema changes with `npm run db:generate`. Builds never migrate or seed the database.
 
 ## Checks
@@ -50,6 +67,6 @@ npm run typecheck
 npm run build
 ```
 
-Uncached production builds need network access to Google Fonts to download Geist and Geist Mono through `next/font`.
+Uncached production builds need network access to Google Fonts to download Geist through `next/font`.
 
-Vitest runs password, validation and seed safeguard tests without connecting to Neon. To verify demo data, run the seed twice on a fresh development branch and check that Neon still shows three users and three announcements, all authored by Maya. Use `npm run dev` to start Next.js locally.
+Vitest runs without Neon. Use `npm test -- tests/auth.test.ts` for registration and Auth.js integration tests. They exercise real hashing, CSRF, session cookies and logout using isolated Prisma and Next.js request fixtures. To verify demo data, run the seed twice on a fresh development branch and check that Neon still shows three users and three announcements, all authored by Maya.
