@@ -33,13 +33,14 @@ export function AuthForm({ mode }: { mode: "login" | "register" }) {
       const result = await signIn("credentials", {
         email: fields.email,
         password: fields.password,
-        callbackUrl: "/",
+        callbackUrl: "/announcements",
         redirect: false,
       });
       if (result?.error === "CredentialsSignin") {
         setError("Incorrect email or password.");
-      } else if (result?.ok && !result.error && result.url && new URL(result.url).pathname === "/") {
-        window.location.replace("/");
+      } else if (result?.ok && !result.error && result.url &&
+        new URL(result.url).pathname === "/announcements") {
+        window.location.replace("/announcements");
       } else {
         setError("Unable to sign in. Please try again.");
       }

@@ -1,19 +1,12 @@
 import "server-only";
 import type { NextAuthOptions } from "next-auth";
 import Credentials from "next-auth/providers/credentials";
-import { z } from "zod";
-import { Role } from "../generated/prisma/enums";
 import { authSecret } from "./auth-env";
 import { hashPassword, verifyPassword } from "./password";
 import { prisma } from "./prisma";
-import { accountSchema, loginSchema } from "./validation";
+import { loginSchema, userIdentitySchema } from "./validation";
 
 const maxAge = 8 * 60 * 60;
-const identity = z.object({
-  id: z.uuid(),
-  name: accountSchema.shape.name,
-  role: z.enum(Role),
-});
 
 export const authOptions: NextAuthOptions = {
   secret: authSecret,
@@ -42,7 +35,7 @@ export const authOptions: NextAuthOptions = {
             return null;
           }
           if (!(await verifyPassword(password, user.passwordHash))) return null;
-          return identity.parse(user);
+          return userIdentitySchema.parse(user);
         } catch {
           // Auth.js can propagate authorize errors into redirect URLs.
           throw new Error("SignInUnavailable");
@@ -56,12 +49,14 @@ export const authOptions: NextAuthOptions = {
       return token;
     },
     session({ session, token }) {
-      const user = identity.parse({ id: token.sub, name: token.name, role: token.role });
+      const user = userIdentitySchema.parse({ id: token.sub, name: token.name, role: token.role });
       return { expires: session.expires, user };
     },
     redirect({ url, baseUrl }) {
       const target = URL.parse(url, baseUrl);
-      if (target?.origin === baseUrl && target.pathname === "/login") return baseUrl + "/login";
+      if (target?.origin === baseUrl && ["/login", "/announcements"].includes(target.pathname)) {
+        return baseUrl + target.pathname;
+      }
       return baseUrl;
     },
   },

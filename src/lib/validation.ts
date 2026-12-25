@@ -10,6 +10,12 @@ export const accountSchema = z.strictObject({
   password: z.string().min(12).max(128),
 });
 
+export const userIdentitySchema = z.object({
+  id: z.uuid(),
+  name: accountSchema.shape.name,
+  role: z.enum(Role),
+});
+
 // Auth.js includes its own form metadata. Extract only the credentials.
 export const loginSchema = z.object({
   email: emailSchema,

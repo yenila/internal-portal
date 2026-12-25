@@ -152,6 +152,27 @@ describe("Auth.js credentials and sessions", () => {
   const user = { id: crypto.randomUUID(), name: "Alex", role: "EMPLOYEE" };
   const login = { email: account.email, password };
 
+  it("denies an expired Auth.js session before looking up the account", async () => {
+    const { authorizeAnnouncements } = await import("../src/lib/authorization");
+    const { request } = authClient();
+    users.findUnique.mockResolvedValue({ ...user, passwordHash: await hashPassword(password) });
+    const { csrfToken } = await (await request("csrf")).json();
+    await request("callback/credentials", { ...login, csrfToken });
+    expect((await (await request("session")).json()).user).toEqual(user);
+    expect(await authorizeAnnouncements("read")).toEqual({ userId: user.id });
+
+    users.findUnique.mockClear();
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      vi.setSystemTime(Date.now() + 9 * 60 * 60 * 1000);
+      expect(await authorizeAnnouncements("read")).toMatchObject({ status: 401 });
+      expect(users.findUnique).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("ignores client role changes in both the updated session and the renewed cookie", async () => {
     const { request } = authClient();
     users.findUnique.mockResolvedValue({ ...user, passwordHash: await hashPassword(password) });

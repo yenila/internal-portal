@@ -1,5 +1,8 @@
+import { redirect } from "next/navigation";
+import { getCurrentUser } from "../../lib/authorization";
 import { AuthForm } from "../auth-form";
 
-export default function RegisterPage() {
+export default async function RegisterPage() {
+  if (await getCurrentUser()) redirect("/announcements");
   return <AuthForm mode="register" />;
 }

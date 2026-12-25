@@ -1,6 +1,6 @@
 # TeamBoard
 
-TeamBoard is an internal announcements portal built with Next.js 16 and TypeScript. Registration, sign-in and sign-out work. The protected home page shows the signed-in name and role. Announcements are currently seed data only.
+TeamBoard is an internal announcements portal built with Next.js 16 and TypeScript. Registration, sign-in, sign-out and role-based access checks work. The protected `/announcements` page shows the current account and permissions. Listing and creating announcements are not implemented yet.
 
 ## Set up a development database
 
@@ -28,11 +28,25 @@ npm run dev
 
 ## Try authentication
 
-Open `/register` to create an Employee account without an invitation. For Admin, select Admin and enter the local access code. The server checks the code before storing the account. Sign in at `/login`, verify the role on `/`, then sign out. Alternatively, seed the demo accounts below and sign in with one of their email addresses.
+Open `/register` to create an Employee account without an invitation. For Admin, select Admin and enter the local access code. The server checks the code before storing the account. Alternatively, seed the demo accounts below.
+
+Sign in at `/login` and verify the name and role on `/announcements`. While signed in, visiting `/`, `/login` or `/register` redirects there. Sign out and revisit `/announcements` or `/` to verify the redirect to `/login`.
 
 The JSON endpoint `POST /api/register` requires the configured origin and limits the body to 8 KiB. The database enforces email uniqueness even for concurrent submissions. Auth.js Credentials verifies passwords against Prisma. Auth.js handles CSRF protection, cookies and encrypted JWT sessions without session tables or a database adapter.
 
-**Session lifetime and roles.** Each JWT expires after eight hours. Reading the session through the Auth.js session endpoint can renew it without reloading the role from PostgreSQL. A stale role can therefore persist beyond the original eight hours. Logout clears the current browser's session cookie. There is no centralized JWT revocation, so other copies of a valid token remain usable until expiry. In Phase 5, sensitive Admin operations will check the user's current role in the database before granting access.
+## Authorization
+
+Authentication identifies the signed-in user. Authorization determines what that account can do now. Server pages use `getCurrentUser()` in `src/lib/authorization.ts` to verify the NextAuth session and look up the user by ID in PostgreSQL. Only the current database role grants access. React shares the lookup within a server render, never between requests.
+
+| Account | View announcements | Create announcements |
+| --- | --- | --- |
+| Guest | No | No |
+| Employee | Yes | No |
+| Admin | Yes | Yes |
+
+The page uses `canCreateAnnouncements` for presentation only. Future announcement handlers must call `authorizeAnnouncements("read")` or `authorizeAnnouncements("create")` before accessing data. The helper returns the verified user ID on success or a private JSON response for missing authentication (401), insufficient permissions (403) or verification errors (500).
+
+**Session lifetime and roles.** Each JWT expires after eight hours. Reading the session through the Auth.js session endpoint can renew it without refreshing the role claim. The database check prevents a stale claim from granting access after demotion or account removal. Logout clears the current browser's session cookie. There is no centralized JWT revocation, so other copies of a valid token remain usable until expiry.
 
 **Before public deployment**, add shared rate limiting across all instances for login and registration. No rate limiter is included. Anyone who can reach this demo can register as an Employee, and duplicate registration can reveal account existence. Restrict membership with invitations, verify email ownership and replace the shared Admin code with controlled provisioning. Never deploy the seeded accounts publicly or expose real internal data in the demo.
 
@@ -69,4 +83,4 @@ npm run build
 
 Uncached production builds need network access to Google Fonts to download Geist through `next/font`.
 
-Vitest runs without Neon. Use `npm test -- tests/auth.test.ts` for registration and Auth.js integration tests. They exercise real hashing, CSRF, session cookies and logout using isolated Prisma and Next.js request fixtures. To verify demo data, run the seed twice on a fresh development branch and check that Neon still shows three users and three announcements, all authored by Maya.
+Vitest runs without Neon. Use `npm test -- tests/auth.test.ts tests/authorization.test.ts` for authentication and authorization checks. The tests exercise hashing, CSRF, sessions, logout, redirects and permission changes with isolated fixtures. To verify demo data, run the seed twice on a fresh development branch and check that Neon still shows three users and three announcements, all authored by Maya.
