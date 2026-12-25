@@ -1,6 +1,6 @@
 # TeamBoard
 
-TeamBoard is an internal announcements portal built with Next.js 16 and TypeScript. Registration, sign-in, sign-out and role-based access checks work. The protected `/announcements` page shows the current account and permissions. Listing and creating announcements are not implemented yet.
+TeamBoard is an internal announcements portal built with Next.js 16 and TypeScript. Registration, sign-in, sign-out and the announcements API are available. The protected `/announcements` page currently shows account permissions only.
 
 ## Set up a development database
 
@@ -44,11 +44,45 @@ Authentication identifies the signed-in user. Authorization determines what that
 | Employee | Yes | No |
 | Admin | Yes | Yes |
 
-The page uses `canCreateAnnouncements` for presentation only. Future announcement handlers must call `authorizeAnnouncements("read")` or `authorizeAnnouncements("create")` before accessing data. The helper returns the verified user ID on success or a private JSON response for missing authentication (401), insufficient permissions (403) or verification errors (500).
+The page uses `canCreateAnnouncements` for presentation only. Each announcement handler calls `authorizeAnnouncements` once. It verifies the session, checks the current database role and supplies the authenticated user ID.
 
 **Session lifetime and roles.** Each JWT expires after eight hours. Reading the session through the Auth.js session endpoint can renew it without refreshing the role claim. The database check prevents a stale claim from granting access after demotion or account removal. Logout clears the current browser's session cookie. There is no centralized JWT revocation, so other copies of a valid token remain usable until expiry.
 
 **Before public deployment**, add shared rate limiting across all instances for login and registration. No rate limiter is included. Anyone who can reach this demo can register as an Employee, and duplicate registration can reveal account existence. Restrict membership with invitations, verify email ownership and replace the shared Admin code with controlled provisioning. Never deploy the seeded accounts publicly or expose real internal data in the demo.
+
+## Announcements API
+
+Both operations use the signed-in browser's session cookie and return private, non-cacheable JSON. The assessment intentionally supports creation and viewing only. There are no edit or delete operations.
+
+- `GET /api/announcements` returns **200** with `{"data": [...]}` for Employees and Admins. An empty collection is `{"data":[]}`. Results are newest first by `createdAt`, then by descending ID for ties. The small demo dataset fits one response. Add cursor pagination on those keys if it grows.
+- `POST /api/announcements` requires Admin access, an `Origin` matching `NEXTAUTH_URL`, and `Content-Type: application/json`. The body limit is 32 KiB. Title (1–120 characters) and message (1–5,000) are trimmed. Category must be `ACTION_REQUIRED`, `TEAM_UPDATE` or `EVENT_REMINDER`. Extra fields are rejected. The server assigns the author, ID and publication time.
+
+Example POST body
+
+```json
+{
+  "title": "Workshop room change",
+  "message": "Meet in the library at noon.",
+  "category": "EVENT_REMINDER"
+}
+```
+
+Example **201** response. GET returns the same item shape in its array.
+
+```json
+{
+  "data": {
+    "id": "13c43340-2fd9-4199-8add-816a9e77eb9b",
+    "title": "Workshop room change",
+    "message": "Meet in the library at noon.",
+    "category": "EVENT_REMINDER",
+    "createdAt": "2026-12-01T10:00:00.000Z",
+    "author": { "name": "Maya Ellis" }
+  }
+}
+```
+
+Errors include a message and, for field validation, the affected field, e.g. `{"error":"Title is required.","field":"title"}`. Status codes are **400** invalid input, **401** missing or invalid identity, **403** insufficient permission or invalid origin, **413** oversized body, **415** unsupported media type and **500** unexpected server error.
 
 ## Optional demo data
 
@@ -84,3 +118,5 @@ npm run build
 Uncached production builds need network access to Google Fonts to download Geist through `next/font`.
 
 Vitest runs without Neon. Use `npm test -- tests/auth.test.ts tests/authorization.test.ts` for authentication and authorization checks. The tests exercise hashing, CSRF, sessions, logout, redirects and permission changes with isolated fixtures. To verify demo data, run the seed twice on a fresh development branch and check that Neon still shows three users and three announcements, all authored by Maya.
+
+Run `npm test -- tests/announcements.test.ts` for isolated API tests. For a live check on your development branch, sign in as an Admin and submit the example via same-origin `fetch` from the browser console. This creates a persistent record. Open `/api/announcements` as an Employee to verify visibility. The same POST should return 403 for the Employee and both methods should return 401 after logout.

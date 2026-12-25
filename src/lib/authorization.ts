@@ -1,6 +1,7 @@
 import "server-only";
 import { getServerSession } from "next-auth";
 import { cache } from "react";
+import { apiError } from "./api";
 import { authOptions } from "./auth";
 import { prisma } from "./prisma";
 import { userIdentitySchema } from "./validation";
@@ -25,23 +26,17 @@ export const getCurrentUser = cache(async () => {
   return { ...user.data, canCreateAnnouncements: user.data.role === "ADMIN" };
 });
 
-function deny(status: 401 | 403 | 500, error: string) {
-  return Response.json({ error }, {
-    status,
-    headers: { "Cache-Control": "private, no-store" },
-  });
-}
-
 export async function authorizeAnnouncements(action: "read" | "create") {
   try {
     const user = await getCurrentUser();
-    if (!user) return deny(401, "Sign in to continue.");
+    if (!user) return apiError(401, "Sign in to continue.");
 
     if (action === "read" || (action === "create" && user.canCreateAnnouncements)) {
       return { userId: user.id };
     }
-    return deny(403, "You do not have permission to perform this action.");
+    return apiError(403, "You do not have permission to perform this action.");
   } catch {
-    return deny(500, "Unable to verify access.");
+    console.error("Announcement authorization failed.", action);
+    return apiError(500, "Unable to verify access.");
   }
 }

@@ -31,8 +31,15 @@ export const registrationSchema = accountSchema.extend({
   message: "Passwords do not match.",
 });
 
+function announcementText(label: string, limit: number) {
+  const required = `${label} is required.`;
+  return z.string({ error: required }).trim().min(1, required)
+    .max(limit, `${label} must be at most ${limit} characters.`)
+    .refine((text) => !text.includes("\0"), `${label} contains an invalid character.`);
+}
+
 export const announcementSchema = z.strictObject({
-  title: z.string().trim().min(1).max(120),
-  message: z.string().trim().min(1).max(5000),
-  category: z.enum(AnnouncementCategory),
-});
+  title: announcementText("Title", 120),
+  message: announcementText("Message", 5000),
+  category: z.enum(AnnouncementCategory, { error: "Choose a valid announcement category." }),
+}, { error: "Provide only a title, message and category." });

@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from "react-dom/server";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AnnouncementsPage from "../src/app/announcements/page";
 import LoginPage from "../src/app/login/page";
 import Home from "../src/app/page";
@@ -26,9 +26,12 @@ const admin = { ...employee, role: "ADMIN" };
 
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.spyOn(console, "error").mockImplementation(() => {});
   session.mockResolvedValue({ user: employee });
   findUser.mockResolvedValue(employee);
 });
+
+afterEach(() => vi.restoreAllMocks());
 
 async function expectDenied(action: "read" | "create", status: number) {
   const result = await authorizeAnnouncements(action);
@@ -63,6 +66,16 @@ describe("announcement authorization", () => {
     await expectDenied("create", 403);
   });
 
+  it("isolates permissions between successive Admin and Employee identities", async () => {
+    const otherAdmin = { ...admin, id: crypto.randomUUID(), name: "Morgan" };
+    session.mockResolvedValueOnce({ user: otherAdmin }).mockResolvedValueOnce({ user: employee });
+    findUser.mockResolvedValueOnce(otherAdmin).mockResolvedValueOnce(employee);
+
+    expect(await authorizeAnnouncements("create")).toEqual({ userId: otherAdmin.id });
+    await expectDenied("create", 403);
+    expect(findUser.mock.calls.map(([query]) => query.where.id)).toEqual([otherAdmin.id, employee.id]);
+  });
+
   it("allows a current admin to read and create even with a stale employee claim", async () => {
     findUser.mockResolvedValue(admin);
     expect(await authorizeAnnouncements("read")).toEqual({ userId: admin.id });
@@ -93,6 +106,7 @@ describe("announcement authorization", () => {
   it("keeps unexpected database details out of API errors", async () => {
     findUser.mockRejectedValue(new Error("private database detail"));
     await expectDenied("read", 500);
+    expect(console.error).toHaveBeenCalledExactlyOnceWith("Announcement authorization failed.", "read");
   });
 });
 

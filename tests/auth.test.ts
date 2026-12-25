@@ -77,10 +77,12 @@ describe("registration", () => {
   });
 
   it("does not expose unexpected registration database errors", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
     users.create.mockRejectedValueOnce(new Error("private database detail"));
     const response = await register(account);
     expect(response.status).toBe(500);
     expect(await response.json()).toEqual({ error: "Registration is temporarily unavailable." });
+    expect(log).toHaveBeenCalledExactlyOnceWith("Account registration failed.");
   });
 
   it("maps the database uniqueness race to a safe conflict for either casing", async () => {
