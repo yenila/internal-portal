@@ -13,7 +13,7 @@ export function apiError(status: number, error: string, field?: string) {
 
 export async function readJsonBody(request: Request, origin: string, maxBytes: number) {
   if (request.headers.get("origin") !== origin) {
-    return apiError(403, "Submit this request from TeamBoard.");
+    return apiError(403, "Submit this request from Internal Portal.");
   }
   const contentType = request.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
   if (contentType !== "application/json") return apiError(415, "Expected a JSON request.");

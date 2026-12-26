@@ -28,21 +28,15 @@ const accounts = [
 const announcements = [
   {
     id: "ad000000-0000-4000-8000-000000000001",
-    title: "Confirm your emergency contact",
-    message: "Please review your emergency contact in the HR portal by Friday. Contact People Operations if you need help updating it.",
+    title: "Timesheets due Friday",
+    message: "Please submit your timesheets by Friday at noon so payroll can be processed on time.",
     category: "ACTION_REQUIRED",
   },
   {
     id: "ad000000-0000-4000-8000-000000000002",
-    title: "Support handover notes have moved",
-    message: "The team handbook now has a Support section. You’ll find the shift checklist and escalation contacts there.",
+    title: "Office Wi-Fi maintenance",
+    message: "IT will carry out scheduled network maintenance on Saturday from 8 AM to 10 AM.",
     category: "TEAM_UPDATE",
-  },
-  {
-    id: "ad000000-0000-4000-8000-000000000003",
-    title: "Thursday lunch and learn",
-    message: "Join the design team at noon in the library for a walkthrough of keyboard navigation. A video link is in the calendar invite.",
-    category: "EVENT_REMINDER",
   },
 ];
 
@@ -78,11 +72,10 @@ async function seed() {
       if (matching !== accounts.length) throw new Error("Demo account conflict");
 
       await tx.announcement.createMany({
-        data: announcements.map(({ id, ...content }, index) => ({
+        data: announcements.map(({ id, ...content }) => ({
           id,
           ...announcementSchema.parse(content),
           authorId: accounts[0].id,
-          createdAt: new Date(Date.now() - index * 86_400_000),
         })),
         skipDuplicates: true,
       });

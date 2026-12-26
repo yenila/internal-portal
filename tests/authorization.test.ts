@@ -4,17 +4,21 @@ import AnnouncementsPage from "../src/app/announcements/page";
 import LoginPage from "../src/app/login/page";
 import Home from "../src/app/page";
 import RegisterPage from "../src/app/register/page";
+import TeamPage from "../src/app/team/page";
+import { GET as getTeam } from "../src/app/api/team/route";
 import { authorizeAnnouncements, getCurrentUser } from "../src/lib/authorization";
 
-const { session, findUser } = vi.hoisted(() => ({
+const { session, findUser, findMembers } = vi.hoisted(() => ({
   session: vi.fn(),
   findUser: vi.fn(),
+  findMembers: vi.fn(),
 }));
 
 vi.mock("server-only", () => ({}));
+vi.mock("../src/lib/auth-env", () => ({ allowDemoAdminSignup: () => false }));
 vi.mock("next-auth", () => ({ getServerSession: session }));
 vi.mock("../src/lib/auth", () => ({ authOptions: {} }));
-vi.mock("../src/lib/prisma", () => ({ prisma: { user: { findUnique: findUser } } }));
+vi.mock("../src/lib/prisma", () => ({ prisma: { user: { findUnique: findUser, findMany: findMembers } } }));
 vi.mock("next/navigation", () => ({
   redirect(path: string) {
     throw new Error(`Redirect to ${path}`);
@@ -107,6 +111,41 @@ describe("announcement authorization", () => {
     findUser.mockRejectedValue(new Error("private database detail"));
     await expectDenied("read", 500);
     expect(console.error).toHaveBeenCalledExactlyOnceWith("Announcement authorization failed.", "read");
+  });
+});
+
+describe("Team access", () => {
+  it("redirects guests and rejects API requests before querying the directory", async () => {
+    session.mockResolvedValue(null);
+    await expect(TeamPage()).rejects.toThrow("Redirect to /login");
+    const response = await getTeam();
+    expect(response.status).toBe(401);
+    expect(response.headers.get("Cache-Control")).toContain("no-store");
+    expect(findMembers).not.toHaveBeenCalled();
+  });
+
+  it.each([employee, admin])("returns a limited alphabetical directory for $role", async (user) => {
+    session.mockResolvedValue({ user });
+    findUser.mockResolvedValue(user);
+    const first = { ...employee, name: "alex", id: "a" };
+    const second = { ...employee, name: "Alex", id: "b" };
+    const third = { ...admin, name: "Ben" };
+    findMembers.mockResolvedValue([third, second, first]);
+    expect(renderToStaticMarkup(await TeamPage())).toContain("People in your workspace.");
+    const response = await getTeam();
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+    expect(findMembers).toHaveBeenCalledExactlyOnceWith({ select: { id: true, name: true, role: true } });
+    expect(await response.json()).toEqual({ data: [first, second, third] });
+  });
+
+  it("keeps directory failures private", async () => {
+    findMembers.mockRejectedValueOnce(new Error("private database detail"));
+    const response = await getTeam();
+    expect(response.status).toBe(500);
+    expect(response.headers.get("Cache-Control")).toContain("no-store");
+    expect(await response.json()).toEqual({ error: "Unable to load team members." });
+    expect(console.error).toHaveBeenCalledExactlyOnceWith("Team lookup failed.");
   });
 });
 

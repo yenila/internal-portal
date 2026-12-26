@@ -16,3 +16,7 @@ if (!site || (site.protocol !== "https:" && !localHttp) ||
 
 export const authSecret = secret;
 export const authOrigin = site.origin;
+
+export function allowDemoAdminSignup() {
+  return process.env.ALLOW_DEMO_ADMIN_SIGNUP === "true";
+}

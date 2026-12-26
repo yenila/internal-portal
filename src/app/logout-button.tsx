@@ -1,5 +1,6 @@
 "use client";
 
+import { LogOut } from "lucide-react";
 import { signOut } from "next-auth/react";
 import { useState } from "react";
 
@@ -22,8 +23,15 @@ export function LogoutButton() {
 
   return (
     <>
-      <button onClick={logout} disabled={pending}>{pending ? "Signing out…" : "Sign out"}</button>
-      {failed && <p role="alert">Unable to sign out. Please try again.</p>}
+      <button
+        className="flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium hover:bg-white/10"
+        onClick={logout}
+        disabled={pending}
+      >
+        <LogOut aria-hidden size={17} />
+        {pending ? "Signing out…" : "Sign out"}
+      </button>
+      {failed && <p className="px-3 text-red-200" role="alert">Unable to sign out. Please try again.</p>}
     </>
   );
 }

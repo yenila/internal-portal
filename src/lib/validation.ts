@@ -2,12 +2,13 @@ import { z } from "zod";
 import { AnnouncementCategory, Role } from "../generated/prisma/enums";
 
 export const emailSchema = z.string().trim().toLowerCase().max(254).pipe(z.email());
+const passwordSchema = z.string().min(8).max(128);
 
 // Role assignment is a separate server-side authorization decision.
 export const accountSchema = z.strictObject({
   name: z.string().trim().min(1).max(100).refine((name) => !name.includes("\0")),
   email: emailSchema,
-  password: z.string().min(12).max(128),
+  password: passwordSchema,
 });
 
 export const userIdentitySchema = z.object({
@@ -19,13 +20,12 @@ export const userIdentitySchema = z.object({
 // Auth.js includes its own form metadata. Extract only the credentials.
 export const loginSchema = z.object({
   email: emailSchema,
-  password: z.string().min(1).max(128),
+  password: passwordSchema,
 });
 
 export const registrationSchema = accountSchema.extend({
   confirmPassword: z.string().max(128),
   role: z.enum(Role),
-  adminAccessCode: z.string().max(256).optional(),
 }).refine((data) => data.password === data.confirmPassword, {
   path: ["confirmPassword"],
   message: "Passwords do not match.",

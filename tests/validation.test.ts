@@ -5,7 +5,7 @@ describe("account validation", () => {
   const account = {
     name: " Alex ",
     email: " Alex+Team@Example.COM ",
-    password: " 0123456789 ",
+    password: " 012345 ",
   };
 
   it("normalizes email and name while preserving password whitespace", () => {
@@ -32,7 +32,7 @@ describe("account validation", () => {
   it.each([
     { name: " " },
     { name: "n".repeat(101) },
-    { password: "p".repeat(11) },
+    { password: "p".repeat(7) },
     { password: "p".repeat(129) },
     { role: "ADMIN" },
   ])("rejects invalid fields and untrusted role assignment (%#)", (fields) => {

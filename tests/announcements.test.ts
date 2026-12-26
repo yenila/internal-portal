@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET, POST } from "../src/app/api/announcements/route";
 
 const { origin, session, findUser, findMany, create } = vi.hoisted(() => ({
-  origin: "https://teamboard.test",
+  origin: "https://internal-portal.test",
   session: vi.fn(),
   findUser: vi.fn(),
   findMany: vi.fn(),

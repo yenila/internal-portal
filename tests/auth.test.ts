@@ -9,22 +9,21 @@ const users = vi.hoisted(() => ({ create: vi.fn(), findUnique: vi.fn() }));
 vi.mock("server-only", () => ({}));
 vi.mock("../src/lib/prisma", () => ({ prisma: { user: users } }));
 
-const origin = "https://teamboard.test";
-const code = crypto.randomUUID().replaceAll("-", "");
+const origin = "https://internal-portal.test";
 const secret = crypto.randomUUID();
 vi.stubEnv("NEXTAUTH_URL", origin);
 vi.stubEnv("AUTH_SECRET", secret);
-vi.stubEnv("ADMIN_ACCESS_CODE", code);
 const { authOptions } = await import("../src/lib/auth");
 const { POST } = await import("../src/app/api/register/route");
 
 afterEach(() => {
+  vi.stubEnv("ALLOW_DEMO_ADMIN_SIGNUP", undefined);
   vi.restoreAllMocks();
   vi.resetAllMocks();
 });
 afterAll(() => vi.unstubAllEnvs());
 
-const password = "This is a fixture!";
+const password = " 123456 ";
 const account = {
   name: " Alex ",
   email: " Alex@Example.com ",
@@ -42,9 +41,22 @@ function register(data: unknown, headers = {}) {
 }
 
 describe("registration", () => {
-  it.each(["EMPLOYEE", "ADMIN"])("creates a %s with only a password hash", async (role) => {
-    const adminAccessCode = role === "ADMIN" ? code : undefined;
-    const response = await register({ ...account, role, adminAccessCode });
+  it.each([7, 129])("rejects a %i-character password before creating a user", async (length) => {
+    const value = "a".repeat(length);
+    const response = await register({ ...account, password: value, confirmPassword: value });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: "Use 8 to 128 characters for your password." });
+    expect(users.create).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { role: "EMPLOYEE", setting: undefined },
+    { role: "EMPLOYEE", setting: "false" },
+    { role: "EMPLOYEE", setting: "true" },
+    { role: "ADMIN", setting: "true" },
+  ])("creates a $role with only a password hash when demo signup is $setting", async ({ role, setting }) => {
+    vi.stubEnv("ALLOW_DEMO_ADMIN_SIGNUP", setting);
+    const response = await register({ ...account, role });
     expect(response.status).toBe(201);
     expect(await response.json()).toEqual({ registered: true });
     const { data } = users.create.mock.calls[0][0];
@@ -54,25 +66,21 @@ describe("registration", () => {
     expect(await verifyPassword(password, data.passwordHash)).toBe(true);
   });
 
-  it.each([undefined, "", crypto.randomUUID()])("rejects unauthorized admins (%#)", async (adminAccessCode) => {
-    expect((await register({ ...account, role: "ADMIN", adminAccessCode })).status).toBe(403);
-    expect(users.create).not.toHaveBeenCalled();
-  });
+  it.each([undefined, "false", "", "TRUE", "1", " true "])(
+    "rejects direct Admin signup unless explicitly enabled (%#)",
+    async (setting) => {
+      vi.stubEnv("ALLOW_DEMO_ADMIN_SIGNUP", setting);
+      const response = await register({ ...account, role: "ADMIN" });
+      expect(response.status).toBe(403);
+      expect(await response.json()).toEqual({ error: "Admin registration is disabled." });
+      expect(users.create).not.toHaveBeenCalled();
+    },
+  );
 
-  it.each([
-    { reason: "missing", configured: undefined },
-    { reason: "identical to the session secret", configured: secret },
-    { reason: "31 characters", configured: code.slice(1) },
-    { reason: "padded with whitespace", configured: " " + code.slice(1) },
-  ])("disables Admin registration when the code is $reason", async ({ configured }) => {
-    vi.stubEnv("ADMIN_ACCESS_CODE", configured);
-    try {
-      const response = await register({ ...account, role: "ADMIN", adminAccessCode: configured });
-      expect(response.status).toBe(503);
-      expect(await response.json()).toEqual({ error: "Admin registration is unavailable." });
-    } finally {
-      vi.stubEnv("ADMIN_ACCESS_CODE", code);
-    }
+  it("rejects attempts to enable demo registration in the request body", async () => {
+    vi.stubEnv("ALLOW_DEMO_ADMIN_SIGNUP", "false");
+    const response = await register({ ...account, role: "ADMIN", allowAdmin: true });
+    expect(response.status).toBe(400);
     expect(users.create).not.toHaveBeenCalled();
   });
 
@@ -100,7 +108,7 @@ describe("registration", () => {
   it.each([
     { name: " " }, { email: "not-email" }, { password: "short" },
     { confirmPassword: "different" }, { role: "admin" }, { role: ["ADMIN"] },
-    { adminAccessCode: {} }, { passwordHash: "injected" }, { isAdmin: true },
+    { role: { value: "ADMIN" } }, { passwordHash: "injected" }, { isAdmin: true },
   ])("rejects malformed and manipulated fields (%#)", async (changes) => {
     expect((await register({ ...account, ...changes })).status).toBe(400);
     expect(users.create).not.toHaveBeenCalled();
