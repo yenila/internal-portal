@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Announcement } from "../src/app/api/announcements/route";
@@ -44,6 +44,20 @@ it("offers a return to login for an expired session", async () => {
   request.mockResolvedValueOnce(new Response(null, { status: 401 }));
   setup();
   expect(await screen.findByRole("link", { name: "Sign in again" })).toHaveProperty("pathname", "/login");
+});
+
+it.each([true, false])("keeps the page heading and gates creation when canCreateAnnouncements is %s", async (admin) => {
+  const user = setup([update], admin);
+  await screen.findByRole("article");
+  expect(screen.getByRole("heading", { level: 1, name: "Announcements" })).toBeTruthy();
+  expect(screen.getByText("Keep up with what's happening across your team.")).toBeTruthy();
+  await user.click(screen.getByRole("button", { name: "Board" }));
+  const button = screen.queryByRole("button", { name: "New announcement" });
+  if (admin) {
+    expect(button).toHaveProperty("disabled", false);
+  } else {
+    expect(button).toBeNull();
+  }
 });
 
 it("shows complete read-only articles for Employees", async () => {
@@ -132,6 +146,46 @@ async function openSheet(filtered = false, board = false) {
   return { user, trigger, title, message, publish, fill };
 }
 
+it.each([
+  { field: "Title", threshold: 100, limit: 120 },
+  { field: "Message", threshold: 4500, limit: 5000 },
+])("shows the $field counter only near its limit", async ({ field, threshold, limit }) => {
+  const { user } = await openSheet();
+  const input = screen.getByLabelText(field);
+  const counter = () => screen.queryByText(new RegExp(` / ${limit}$`));
+  const enter = (length: number) => fireEvent.change(input, { target: { value: "a".repeat(length) } });
+
+  expect(input).toHaveProperty("maxLength", limit);
+  expect(input.getAttribute("aria-describedby")?.split(" ")).toContain(screen.getByText(`Maximum ${limit} characters.`).id);
+  expect(counter()).toBeNull();
+  enter(threshold - 1);
+  expect(counter()).toBeNull();
+  enter(threshold);
+  expect(counter()?.textContent).toBe(`${threshold} / ${limit}`);
+  expect(counter()?.closest("[aria-live]")).toBeNull();
+  enter(limit);
+  expect(counter()?.textContent).toBe(`${limit} / ${limit}`);
+  expect(screen.getByText("Character limit reached.").getAttribute("aria-live")).toBe("polite");
+  await user.click(input);
+  await user.keyboard("x");
+  expect(input).toHaveProperty("value", "a".repeat(limit));
+  enter(threshold - 1);
+  expect(counter()).toBeNull();
+  expect(screen.queryByText("Character limit reached.")).toBeNull();
+});
+
+it("rejects oversized drafts even if the browser length constraints are bypassed", async () => {
+  const { user, title, message, publish } = await openSheet();
+  fireEvent.change(title, { target: { value: "a".repeat(121) } });
+  fireEvent.change(message, { target: { value: "b".repeat(5001) } });
+  await user.selectOptions(screen.getByLabelText("Category"), "Team updates");
+  await user.click(publish);
+  expect(screen.getByText("Title must be at most 120 characters.")).toBeTruthy();
+  expect(screen.getByText("Message must be at most 5000 characters.")).toBeTruthy();
+  expect(request).toHaveBeenCalledTimes(1);
+  expect(screen.queryByText("Announcement published.")).toBeNull();
+});
+
 it("publishes directly into its Board column and shares the confirmed item with List", async () => {
   const { user, fill, publish } = await openSheet(false, true);
   await fill();
@@ -142,6 +196,19 @@ it("publishes directly into its Board column and shares the confirmed item with 
   await user.click(screen.getByRole("button", { name: "List" }));
   expect(screen.getAllByText(update.title)).toHaveLength(1);
   expect(request).toHaveBeenCalledTimes(2);
+});
+
+it("does not replay a publication toast when returning to the workspace", async () => {
+  const { user, fill, publish } = await openSheet();
+  await fill();
+  request.mockResolvedValueOnce(Response.json({ data: update }, { status: 201 }));
+  await user.click(publish);
+  await screen.findByText("Announcement published.");
+  cleanup();
+  const returningUser = setup([update], true);
+  await screen.findByText(update.title);
+  await returningUser.click(screen.getByRole("button", { name: "Board" }));
+  expect(screen.queryByText("Announcement published.")).toBeNull();
 });
 
 it("validates required fields before publishing and returns focus on Escape", async () => {
@@ -156,13 +223,14 @@ it("validates required fields before publishing and returns focus on Escape", as
   await waitFor(() => expect(document.activeElement).toBe(trigger));
 });
 
-it("publishes once, shows the confirmed item and restores focus", async () => {
+it("publishes once, shows one polite toast only after confirmation and restores focus", async () => {
   const { user, fill, publish, trigger } = await openSheet();
   await fill();
   const pending = Promise.withResolvers<Response>();
   request.mockReturnValueOnce(pending.promise);
   await user.dblClick(publish);
   expect(publish).toHaveProperty("disabled", true);
+  expect(screen.queryByText("Announcement published.")).toBeNull();
   expect(request).toHaveBeenCalledTimes(2);
   const [url, options] = request.mock.calls[1];
   expect(url).toBe("/api/announcements");
@@ -171,7 +239,12 @@ it("publishes once, shows the confirmed item and restores focus", async () => {
     title: update.title, category: update.category, message: update.message,
   });
   pending.resolve(Response.json({ data: update }, { status: 201 }));
-  await screen.findByText("Announcement published.");
+  const confirmation = await screen.findByText("Announcement published.");
+  const toast = confirmation.closest("[data-sonner-toast]");
+  expect(toast?.closest('[aria-live="polite"]')).toBeTruthy();
+  expect(toast?.textContent).toBe("Announcement published.");
+  expect(toast?.querySelector("button")).toBeNull();
+  expect(screen.getAllByText("Announcement published.")).toHaveLength(1);
   expect(screen.queryByRole("dialog")).toBeNull();
   expect(screen.getAllByText(update.title)).toHaveLength(1);
   expect(screen.getAllByRole("article")).toHaveLength(2);
@@ -183,7 +256,8 @@ it("preserves search, category and order when a published item is filtered out",
   await fill();
   request.mockResolvedValueOnce(Response.json({ data: update }, { status: 201 }));
   await user.click(publish);
-  await screen.findByText(/hidden by the current filters/i);
+  await screen.findByText("Announcement published.");
+  expect(screen.queryByText(/hidden by the current filters/i)).toBeNull();
   expect(screen.getByRole("searchbox")).toHaveProperty("value", "workshop");
   expect(screen.getByLabelText("Filter by category")).toHaveProperty("value", event.category);
   expect(screen.getByLabelText("Sort by date")).toHaveProperty("value", "oldest");
@@ -201,9 +275,11 @@ it("supports retrying the same draft after a failed publication", async () => {
   request.mockRejectedValueOnce(new Error("offline"));
   await user.click(publish);
   await screen.findByText(/Could not confirm publication/);
+  expect(screen.queryByText("Announcement published.")).toBeNull();
   request.mockResolvedValueOnce(Response.json({ data: update }, { status: 201 }));
   await user.click(publish);
   expect(await screen.findByText(update.title)).toBeTruthy();
+  expect(await screen.findByText("Announcement published.")).toBeTruthy();
   expect(request.mock.calls[1][1]?.body).toEqual(request.mock.calls[2][1]?.body);
 });
 
@@ -218,6 +294,7 @@ it.each([
   request.mockResolvedValueOnce(Response.json({ field: "title", error: "Check the title." }, { status }));
   await user.click(publish);
   expect(await screen.findByText(feedback)).toBeTruthy();
+  expect(screen.queryByText("Announcement published.")).toBeNull();
   expect(screen.getByRole("dialog")).toBeTruthy();
   expect(title).toHaveProperty("value", update.title);
   expect(message).toHaveProperty("value", update.message);

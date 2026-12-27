@@ -38,8 +38,10 @@ function announcementText(label: string, limit: number) {
     .refine((text) => !text.includes("\0"), `${label} contains an invalid character.`);
 }
 
+export const announcementLimits = { title: 120, message: 5000 } as const;
+
 export const announcementSchema = z.strictObject({
-  title: announcementText("Title", 120),
-  message: announcementText("Message", 5000),
+  title: announcementText("Title", announcementLimits.title),
+  message: announcementText("Message", announcementLimits.message),
   category: z.enum(AnnouncementCategory, { error: "Choose a valid announcement category." }),
 }, { error: "Provide only a title, message and category." });

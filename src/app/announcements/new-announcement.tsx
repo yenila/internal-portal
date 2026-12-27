@@ -7,7 +7,7 @@ import {
   Sheet, SheetClose, SheetContent, SheetDescription, SheetTitle, SheetTrigger,
 } from "../../components/ui/sheet";
 import { Textarea } from "../../components/ui/textarea";
-import { announcementSchema } from "../../lib/validation";
+import { announcementLimits, announcementSchema } from "../../lib/validation";
 import { categories, categoryKeys, type Announcement } from "./announcements";
 
 type Props = {
@@ -16,6 +16,25 @@ type Props = {
 };
 
 type Errors = Partial<Record<"title" | "message" | "category" | "form", string>>;
+
+type CounterProps = {
+  field: keyof typeof announcementLimits;
+  length: number;
+  showFrom: number;
+};
+
+function CharacterCounter({ field, length, showFrom }: CounterProps) {
+  const limit = announcementLimits[field];
+  return (
+    <>
+      <span id={`${field}-limit`} className="sr-only">Maximum {limit} characters.</span>
+      {length >= showFrom && (
+        <span className="text-xs text-muted-foreground tabular-nums">{length} / {limit}</span>
+      )}
+      <span className="sr-only" aria-live="polite">{length === limit && "Character limit reached."}</span>
+    </>
+  );
+}
 
 export function NewAnnouncement({ disabled, onCreated }: Props) {
   const [open, setOpen] = useState(false);
@@ -92,12 +111,11 @@ export function NewAnnouncement({ disabled, onCreated }: Props) {
       <SheetTrigger asChild>
         <Button
           disabled={disabled}
-          aria-label="New announcement"
           aria-description="Admins can create announcements."
-          className="shrink-0 gap-1.5 px-3 sm:gap-2 sm:px-4"
+          className="shrink-0"
         >
           <Plus size={18} aria-hidden />
-          <span>New<span className="hidden sm:inline"> announcement</span></span>
+          New announcement
         </Button>
       </SheetTrigger>
       <SheetContent closeDisabled={pending}>
@@ -108,14 +126,14 @@ export function NewAnnouncement({ disabled, onCreated }: Props) {
           </SheetDescription>
         </div>
         <form onSubmit={publish} method="post" noValidate aria-busy={pending} className="flex flex-1 flex-col">
-          <fieldset disabled={pending} className="min-w-0 flex-1 space-y-6 p-5 sm:p-6">
+          <fieldset disabled={pending} className="min-w-0 flex-1 space-y-5 p-5 sm:p-6">
             <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <label htmlFor="title">Title</label>
-                <span id="title-limit" className="text-xs text-muted-foreground">{title.length} / 120</span>
+                <CharacterCounter field="title" length={title.length} showFrom={100} />
               </div>
               <Input
-                id="title" name="title" required maxLength={120}
+                id="title" name="title" required maxLength={announcementLimits.title}
                 value={title}
                 onChange={(event) => {
                   setTitle(event.target.value);
@@ -141,10 +159,11 @@ export function NewAnnouncement({ disabled, onCreated }: Props) {
             <div className="space-y-2">
               <div className="flex items-center justify-between">
                 <label htmlFor="message">Message</label>
-                <span id="message-limit" className="text-xs text-muted-foreground">{message.length} / 5000</span>
+                <CharacterCounter field="message" length={message.length} showFrom={4500} />
               </div>
               <Textarea
-                id="message" name="message" required maxLength={5000} rows={9}
+                id="message" name="message" required maxLength={announcementLimits.message} rows={9}
+                className="max-h-[40dvh] resize-y"
                 value={message}
                 onChange={(event) => {
                   setMessage(event.target.value);
@@ -160,7 +179,7 @@ export function NewAnnouncement({ disabled, onCreated }: Props) {
               <p role="alert">Your session has expired. Copy your draft before you <a href="/login" className="underline">sign in again</a>.</p>
             )}
           </fieldset>
-          <div className="flex flex-col-reverse justify-end gap-3 border-t p-5 min-[400px]:flex-row sm:p-6">
+          <div className="flex flex-col justify-end gap-3 border-t p-5 min-[375px]:flex-row sm:px-6">
             <SheetClose asChild>
               <Button variant="outline" disabled={pending}>Cancel</Button>
             </SheetClose>

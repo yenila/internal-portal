@@ -4,16 +4,22 @@
   --background: #f8fafc;
   --foreground: #13213d;
   --card: #fff;
-  --primary: #2563eb;
+  --primary: var(--foreground);
+  --primary-hover: #24344f;
   --primary-foreground: #fff;
+  --accent: #2563eb;
+  --accent-subtle: #eff6ff;
   --muted: #eef2f8;
   --muted-foreground: #64748b;
+  --secondary-foreground: #475569;
+  --body: #334155;
   --destructive: #b72c35;
   --border: #e2e8f0;
-  --input: #abb9cc;
-  --ring: #3976ed;
+  --input: #8492a6;
+  --ring: var(--accent);
   --sidebar: var(--foreground);
   --sidebar-foreground: #d3dff2;
+  --sidebar-accent: #60a5fa;
   --radius: 0.5rem;
 }
 
@@ -23,15 +29,21 @@
   --color-foreground: var(--foreground);
   --color-card: var(--card);
   --color-primary: var(--primary);
+  --color-primary-hover: var(--primary-hover);
   --color-primary-foreground: var(--primary-foreground);
+  --color-accent: var(--accent);
+  --color-accent-subtle: var(--accent-subtle);
   --color-muted: var(--muted);
   --color-muted-foreground: var(--muted-foreground);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-body: var(--body);
   --color-destructive: var(--destructive);
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
   --color-sidebar: var(--sidebar);
   --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
 }
@@ -43,6 +55,9 @@
   label { @apply block text-sm font-medium; }
   button:enabled, select:enabled { cursor: pointer; }
   :focus-visible { @apply outline-2 outline-offset-2 outline-ring; }
+  .bg-sidebar { --ring: var(--sidebar-accent); }
+  /* Edge adds a second reveal button while a masked field is being typed in. */
+  input[type="password"][data-custom-reveal]::-ms-reveal { display: none; }
   :disabled { cursor: not-allowed; opacity: 0.65; }
   [role="alert"] { @apply text-sm text-destructive; }
   @media (prefers-reduced-motion: reduce) {

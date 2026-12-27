@@ -20,7 +20,7 @@ export function AppShell({ name, role, active, children }: Props) {
 
   const content = (
     <>
-      <div className="px-3 pt-6 pb-8 text-white"><Brand /></div>
+      <div className="mb-4 border-b border-white/15 px-3 py-5 text-white"><Brand /></div>
       <nav aria-label="Workspace" className="space-y-1">
         {[
           { href: "/announcements", label: "Announcements" },
@@ -31,7 +31,7 @@ export function AppShell({ name, role, active, children }: Props) {
             href={href}
             onClick={() => setOpen(false)}
             aria-current={href === active ? "page" : undefined}
-            className="block rounded-md px-3 py-2.5 text-[15px] font-medium hover:bg-white/10 aria-[current=page]:bg-white/12 aria-[current=page]:text-white aria-[current=page]:shadow-[inset_3px_0_#60a5fa]"
+            className="block rounded-md px-3 py-2.5 text-[15px] font-medium hover:bg-white/10 aria-[current=page]:bg-white/12 aria-[current=page]:text-white aria-[current=page]:inset-shadow-[3px_0_0] aria-[current=page]:inset-shadow-sidebar-accent"
           >
             {label}
           </Link>
@@ -67,7 +67,7 @@ export function AppShell({ name, role, active, children }: Props) {
           </SheetContent>
         </Sheet>
       </header>
-      <main id="content" className="mx-auto max-w-[1216px] px-4 py-6 sm:px-8 sm:py-10 xl:px-12">
+      <main id="content" className="@container mx-auto max-w-[1216px] px-4 py-6 sm:px-8 sm:py-10 xl:px-12">
         {children}
       </main>
     </div>
