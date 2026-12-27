@@ -4,6 +4,7 @@ import Credentials from "next-auth/providers/credentials";
 import { authSecret } from "./auth-env";
 import { hashPassword, verifyPassword } from "./password";
 import { prisma } from "./prisma";
+import { isInvalidSession, sessionUser } from "./session";
 import { loginSchema, userIdentitySchema } from "./validation";
 
 const maxAge = 8 * 60 * 60;
@@ -38,6 +39,7 @@ export const authOptions: NextAuthOptions = {
           return userIdentitySchema.parse(user);
         } catch {
           // Auth.js can propagate authorize errors into redirect URLs.
+          console.error("Auth.js", "SIGN_IN_UNAVAILABLE");
           throw new Error("SignInUnavailable");
         }
       },
@@ -49,8 +51,7 @@ export const authOptions: NextAuthOptions = {
       return token;
     },
     session({ session, token }) {
-      const user = userIdentitySchema.parse({ id: token.sub, name: token.name, role: token.role });
-      return { expires: session.expires, user };
+      return { expires: session.expires, user: sessionUser(token) };
     },
     redirect({ url, baseUrl }) {
       const target = URL.parse(url, baseUrl);
@@ -61,7 +62,10 @@ export const authOptions: NextAuthOptions = {
     },
   },
   logger: {
-    error(code) {
+    error(code, error) {
+      if ((code === "JWT_SESSION_ERROR" || code === "SIGNOUT_ERROR") && isInvalidSession(error)) {
+        return;
+      }
       console.error("Auth.js", code);
     },
   },

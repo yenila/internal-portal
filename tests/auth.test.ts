@@ -1,6 +1,7 @@
 import { createRequire } from "node:module";
 import { NextRequest } from "next/server";
 import NextAuth from "next-auth";
+import { encode } from "next-auth/jwt";
 import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 import { Prisma } from "../src/generated/prisma/client";
 import { hashPassword, verifyPassword } from "../src/lib/password";
@@ -14,7 +15,13 @@ const secret = crypto.randomUUID();
 vi.stubEnv("NEXTAUTH_URL", origin);
 vi.stubEnv("AUTH_SECRET", secret);
 const { authOptions } = await import("../src/lib/auth");
+const { proxy } = await import("../src/proxy");
+const { authorizeAnnouncements } = await import("../src/lib/authorization");
 const { POST } = await import("../src/app/api/register/route");
+const { default: LoginPage } = await import("../src/app/login/page");
+const { default: TeamPage } = await import("../src/app/team/page");
+const { GET: getTeam } = await import("../src/app/api/team/route");
+const sessionCookie = "__Secure-next-auth.session-token";
 
 afterEach(() => {
   vi.stubEnv("ALLOW_DEMO_ADMIN_SIGNUP", undefined);
@@ -126,12 +133,29 @@ describe("registration", () => {
 });
 
 // Exercise Auth.js itself. Only the Next.js request context and database are fixtures.
-function authClient() {
-  const handler = NextAuth(authOptions);
+function authClient(options = authOptions) {
+  const handler = NextAuth(options);
   const context = createRequire(import.meta.url)("next/headers");
   const cookies = new Map<string, string>();
   const headers = vi.spyOn(context, "headers");
   const jar = vi.spyOn(context, "cookies");
+
+  function receive(response: Response) {
+    for (const cookie of response.headers.getSetCookie()) {
+      const pair = cookie.split(";")[0];
+      const [name, value] = pair.split("=");
+      if (value) cookies.set(name, decodeURIComponent(value));
+      else cookies.delete(name);
+    }
+  }
+
+  async function visit(path: string) {
+    const req = new NextRequest(origin + path);
+    for (const [key, value] of cookies) req.cookies.set(key, value);
+    const response = await proxy(req);
+    receive(response);
+    return response;
+  }
 
   async function request(path: string, data?: Record<string, string>, update?: object) {
     const form = data && new URLSearchParams({ ...data, json: "true" });
@@ -146,16 +170,11 @@ function authClient() {
     const response: Response = await handler(req, {
       params: Promise.resolve({ nextauth: path.split("/") }),
     });
-    for (const cookie of response.headers.getSetCookie()) {
-      const pair = cookie.split(";")[0];
-      const [name, value] = pair.split("=");
-      if (value) cookies.set(name, decodeURIComponent(value));
-      else cookies.delete(name);
-    }
+    receive(response);
     return response;
   }
 
-  return { request, cookies };
+  return { request, cookies, visit };
 }
 
 describe("Auth.js credentials and sessions", () => {
@@ -163,7 +182,6 @@ describe("Auth.js credentials and sessions", () => {
   const login = { email: account.email, password };
 
   it("denies an expired Auth.js session before looking up the account", async () => {
-    const { authorizeAnnouncements } = await import("../src/lib/authorization");
     const { request } = authClient();
     users.findUnique.mockResolvedValue({ ...user, passwordHash: await hashPassword(password) });
     const { csrfToken } = await (await request("csrf")).json();
@@ -172,12 +190,13 @@ describe("Auth.js credentials and sessions", () => {
     expect(await authorizeAnnouncements("read")).toEqual({ userId: user.id });
 
     users.findUnique.mockClear();
-    vi.spyOn(console, "error").mockImplementation(() => {});
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
     vi.useFakeTimers({ toFake: ["Date"] });
     try {
       vi.setSystemTime(Date.now() + 9 * 60 * 60 * 1000);
       expect(await authorizeAnnouncements("read")).toMatchObject({ status: 401 });
       expect(users.findUnique).not.toHaveBeenCalled();
+      expect(log).not.toHaveBeenCalled();
     } finally {
       vi.useRealTimers();
     }
@@ -230,8 +249,10 @@ describe("Auth.js credentials and sessions", () => {
     expect(invalid.status).toBe(401);
     expect(users.findUnique).not.toHaveBeenCalled();
 
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
     users.findUnique.mockRejectedValue(new Error("private database detail"));
     const failure = await request("callback/credentials", { ...login, csrfToken });
+    expect(log).toHaveBeenCalledExactlyOnceWith("Auth.js", "SIGN_IN_UNAVAILABLE");
     expect((await failure.json()).url).toBe(origin + "/api/auth/error?error=SignInUnavailable");
     expect(await (await request("session")).json()).toEqual({});
   });
@@ -250,11 +271,105 @@ describe("Auth.js credentials and sessions", () => {
     expect(await (await request("session")).json()).toEqual({});
   });
 
-  it("discards a malformed session", async () => {
-    const { request, cookies } = authClient();
-    vi.spyOn(console, "error").mockImplementation(() => {});
-    cookies.set("__Secure-next-auth.session-token", "invalid");
+  const claims = { sub: user.id, name: user.name, role: "EMPLOYEE" as const };
+
+  it("leaves a missing session alone, including on login", async () => {
+    const { request, visit } = authClient();
+    const response = await visit("/login");
+    expect(response.headers.has("set-cookie")).toBe(false);
+    expect(response.headers.has("location")).toBe(false);
     expect(await (await request("session")).json()).toEqual({});
-    expect(cookies.has("__Secure-next-auth.session-token")).toBe(false);
+    expect(users.findUnique).not.toHaveBeenCalled();
+  });
+
+  const rejectedSessions: [string, () => string | Promise<string>][] = [
+    ["malformed", () => "invalid"],
+    ["expired", () => encode({ secret, token: claims, maxAge: -60 })],
+    ["different secret", () => encode({ secret: crypto.randomUUID(), token: claims })],
+    ["incompatible identity", () => encode({ secret, token: { sub: user.id } })],
+  ];
+
+  it.each(rejectedSessions)("rejects a %s cookie in both server reads and NextAuth routes", async (_, issue) => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { request, cookies } = authClient();
+    const value = await issue();
+    cookies.set(sessionCookie, value);
+    await request("csrf"); // Set up a server request with the original cookie.
+    await expect(TeamPage()).rejects.toMatchObject({ digest: expect.stringContaining(";/login;") });
+    expect((await LoginPage()).props.mode).toBe("login");
+    expect((await getTeam()).status).toBe(401);
+    expect(await authorizeAnnouncements("create")).toMatchObject({ status: 401 });
+    expect(users.findUnique).not.toHaveBeenCalled();
+
+    const req = new NextRequest(origin + "/login");
+    req.cookies.set(sessionCookie, value);
+    const response = await proxy(req);
+    expect(response.headers.has("location")).toBe(false);
+    expect(response.cookies.get(sessionCookie)).toMatchObject({
+      value: "", maxAge: 0, secure: true, httpOnly: true, sameSite: "lax", path: "/",
+    });
+    expect(req.cookies.has(sessionCookie)).toBe(false);
+
+    expect(await (await request("session")).json()).toEqual({});
+    expect(cookies.has(sessionCookie)).toBe(false);
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it("clears only invalid chunks and allows login, database role checks and logout", async () => {
+    const { request, cookies, visit } = authClient();
+    cookies.set(sessionCookie + ".0", "invalid");
+    cookies.set(sessionCookie + ".1", "chunks");
+    cookies.set("preference", "keep");
+    const response = await visit("/api/announcements");
+    expect(response.cookies.getAll().map(c => [c.name, c.maxAge])).toEqual([
+      [sessionCookie + ".0", 0], [sessionCookie + ".1", 0],
+    ]);
+    expect([...cookies.keys()]).toEqual(["preference"]);
+
+    users.findUnique.mockResolvedValue({ ...user, passwordHash: await hashPassword(password) });
+    const { csrfToken } = await (await request("csrf")).json();
+    await request("callback/credentials", { ...login, csrfToken });
+    expect((await (await request("session")).json()).user).toEqual(user);
+    expect((await visit("/announcements")).headers.has("set-cookie")).toBe(false);
+    expect(await authorizeAnnouncements("create")).toMatchObject({ status: 403 });
+    users.findUnique.mockResolvedValue({ ...user, role: "ADMIN" });
+    expect(await authorizeAnnouncements("create")).toEqual({ userId: user.id });
+    await request("signout", { csrfToken, callbackUrl: "/login" });
+    expect(cookies.has(sessionCookie)).toBe(false);
+    expect(await (await request("session")).json()).toEqual({});
+  });
+
+  it("keeps valid session chunks even when they arrive out of order", async () => {
+    const { request, cookies, visit } = authClient();
+    const token = await encode({ secret, token: claims });
+    cookies.set(sessionCookie + ".1", token.slice(100));
+    cookies.set(sessionCookie + ".0", token.slice(0, 100));
+    expect((await visit("/team")).headers.has("set-cookie")).toBe(false);
+    expect((await (await request("session")).json()).user).toEqual(user);
+  });
+
+  it("allows sign-out with a stale cookie and valid CSRF token", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { request, cookies } = authClient();
+    const { csrfToken } = await (await request("csrf")).json();
+    cookies.set(sessionCookie, "invalid");
+    const response = await request("signout", { csrfToken, callbackUrl: "/login" });
+    expect((await response.json()).url).toBe(origin + "/login");
+    expect(cookies.has(sessionCookie)).toBe(false);
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it("still reports unexpected session failures without logging error details", async () => {
+    const log = vi.spyOn(console, "error").mockImplementation(() => {});
+    const { request, cookies } = authClient({
+      ...authOptions,
+      callbacks: {
+        ...authOptions.callbacks,
+        session() { throw new Error("private callback detail"); },
+      },
+    });
+    cookies.set(sessionCookie, await encode({ secret, token: claims }));
+    expect(await (await request("session")).json()).toEqual({});
+    expect(log).toHaveBeenCalledExactlyOnceWith("Auth.js", "JWT_SESSION_ERROR");
   });
 });
