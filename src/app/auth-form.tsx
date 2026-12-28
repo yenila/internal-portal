@@ -10,6 +10,33 @@ import { Card } from "../components/ui/card";
 import { Input } from "../components/ui/input";
 import { NativeSelect } from "../components/ui/native-select";
 
+const rateLimited = "Too many attempts. Please try again shortly.";
+const requestFailed = "Could not complete the request. Please try again.";
+
+// v4 parses JSON and a callback URL before returning the status. A firewall
+// response can fail either step. Use only a fresh, same-origin status when
+// the browser exposes it, otherwise keep the generic failure message.
+function loginWasLimited(started: number) {
+  const callback = new URL("/api/auth/callback/credentials", window.location.origin);
+  return performance.getEntriesByName?.(callback.href, "resource").some(entry =>
+    entry.startTime >= started && "responseStatus" in entry && entry.responseStatus === 429,
+  );
+}
+
+async function registrationFailure(response: Response) {
+  if (response.status === 429) return rateLimited;
+  if (response.status === 409) return "Unable to register this email. Try signing in.";
+  if (response.status === 403) return "Registration is not allowed for this request.";
+  if (response.status === 400) {
+    const { error } = await response.json();
+    if (error === "Passwords do not match." || error === "Use 8 to 128 characters for your password.") {
+      return error;
+    }
+    return "Check your name, email address and account details.";
+  }
+  return "Registration is temporarily unavailable.";
+}
+
 function PasswordField({ registering, confirm = false }: { registering: boolean; confirm?: boolean }) {
   const [visible, setVisible] = useState(false);
   const name = confirm ? "confirmPassword" : "password";
@@ -68,6 +95,7 @@ export function AuthForm({ mode, allowAdmin = false }: AuthFormProps) {
     setPending(true);
     setError("");
 
+    const started = performance.now();
     try {
       if (registering) {
         const response = await fetch("/api/register", {
@@ -75,8 +103,11 @@ export function AuthForm({ mode, allowAdmin = false }: AuthFormProps) {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(fields),
         });
-        if (response.ok) setRegistered(true);
-        else setError((await response.json()).error);
+        if (response.status === 201 && (await response.json()).registered === true) {
+          setRegistered(true);
+        } else {
+          setError(await registrationFailure(response));
+        }
         return;
       }
 
@@ -86,7 +117,9 @@ export function AuthForm({ mode, allowAdmin = false }: AuthFormProps) {
         callbackUrl: "/announcements",
         redirect: false,
       });
-      if (result?.error === "CredentialsSignin") {
+      if (result?.status === 429) {
+        setError(rateLimited);
+      } else if (result?.error === "CredentialsSignin") {
         setError("Incorrect email or password.");
       } else if (result?.ok && !result.error && result.url &&
         new URL(result.url).pathname === "/announcements") {
@@ -95,7 +128,7 @@ export function AuthForm({ mode, allowAdmin = false }: AuthFormProps) {
         setError("Unable to sign in. Please try again.");
       }
     } catch {
-      setError("Could not complete the request. Please try again.");
+      setError(!registering && loginWasLimited(started) ? rateLimited : requestFailed);
     } finally {
       setPending(false);
     }

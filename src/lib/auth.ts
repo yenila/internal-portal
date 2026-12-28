@@ -8,6 +8,12 @@ import { isInvalidSession, sessionUser } from "./session";
 import { loginSchema, userIdentitySchema } from "./validation";
 
 const maxAge = 8 * 60 * 60;
+const authErrors = new Set([
+  "JWT_SESSION_ERROR", "SESSION_ERROR", "SIGNOUT_ERROR", "NO_SECRET",
+  "INVALID_CALLBACK_URL_ERROR", "CALLBACK_CREDENTIALS_HANDLER_ERROR",
+  "CALLBACK_CREDENTIALS_JWT_ERROR", "MISSING_NEXTAUTH_API_ROUTE_ERROR",
+  "AUTH_ON_ERROR_PAGE_ERROR", "LOGGER_ERROR",
+]);
 
 export const authOptions: NextAuthOptions = {
   secret: authSecret,
@@ -66,7 +72,12 @@ export const authOptions: NextAuthOptions = {
       if ((code === "JWT_SESSION_ERROR" || code === "SIGNOUT_ERROR") && isInvalidSession(error)) {
         return;
       }
-      console.error("Auth.js", code);
+      console.error("Auth.js", authErrors.has(code) ? code : "AUTH_ERROR");
+    },
+    warn(code) {
+      if (code === "NEXTAUTH_URL" || code === "NO_SECRET" || code === "DEBUG_ENABLED") {
+        console.warn("Auth.js", code);
+      }
     },
   },
 };

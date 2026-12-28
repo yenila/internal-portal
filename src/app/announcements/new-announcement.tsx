@@ -1,5 +1,6 @@
-import { useState, type SubmitEvent } from "react";
+import { useEffect, useRef, useState, type SubmitEvent } from "react";
 import { LoaderCircle, Plus } from "lucide-react";
+import { z } from "zod";
 import { Button } from "../../components/ui/button";
 import { Input } from "../../components/ui/input";
 import { NativeSelect } from "../../components/ui/native-select";
@@ -9,6 +10,14 @@ import {
 import { Textarea } from "../../components/ui/textarea";
 import { announcementLimits, announcementSchema } from "../../lib/validation";
 import { categories, categoryKeys, type Announcement } from "./announcements";
+
+const publicationTimeout = 15_000;
+const uncertainPublication = "Could not confirm publication. The announcement may have been saved. Refresh the list before trying again.";
+const publishedAnnouncement = announcementSchema.extend({
+  id: z.string().min(1),
+  createdAt: z.iso.datetime(),
+  author: z.object({ name: z.string() }),
+});
 
 type Props = {
   disabled: boolean;
@@ -43,6 +52,9 @@ export function NewAnnouncement({ disabled, onCreated }: Props) {
   const [expired, setExpired] = useState(false);
   const [title, setTitle] = useState("");
   const [message, setMessage] = useState("");
+  const activeRequest = useRef<AbortController | null>(null);
+
+  useEffect(() => () => activeRequest.current?.abort(), []);
 
   function clearError(field: keyof Errors) {
     if (errors[field]) setErrors({ ...errors, [field]: undefined });
@@ -60,7 +72,7 @@ export function NewAnnouncement({ disabled, onCreated }: Props) {
 
   async function publish(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (pending || expired) return;
+    if (activeRequest.current || expired) return;
     const form = event.currentTarget;
     const input = announcementSchema.safeParse(Object.fromEntries(new FormData(form)));
     if (!input.success) {
@@ -76,6 +88,17 @@ export function NewAnnouncement({ disabled, onCreated }: Props) {
       return;
     }
 
+    const controller = new AbortController();
+    activeRequest.current = controller;
+    const { signal } = controller;
+    const timer = window.setTimeout(() => {
+      // Aborting the browser request cannot roll back a server-side write.
+      controller.abort();
+      activeRequest.current = null;
+      setPending(false);
+      setErrors({ form: "Request timed out. " + uncertainPublication });
+    }, publicationTimeout);
+    signal.addEventListener("abort", () => window.clearTimeout(timer), { once: true });
     setPending(true);
     setErrors({});
     try {
@@ -83,26 +106,34 @@ export function NewAnnouncement({ disabled, onCreated }: Props) {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(input.data),
+        signal,
       });
+      if (signal.aborted) return;
       if (response.status === 401) {
         setExpired(true);
       } else if (response.status === 403) {
         setErrors({ form: "You no longer have permission to publish announcements." });
       } else if (response.status === 400 || response.status === 413) {
         const { field, error } = await response.json();
+        if (signal.aborted) return;
         const key = ["title", "category", "message"].includes(field) ? field : "form";
         setErrors({ [key]: error });
       } else if (response.status === 201) {
         const { data } = await response.json();
-        onCreated(data);
+        if (signal.aborted) return;
+        onCreated(publishedAnnouncement.parse(data));
         setOpen(false);
       } else {
         throw new Error();
       }
     } catch {
-      setErrors({ form: "Could not confirm publication. Check the list before trying again." });
+      if (!signal.aborted) setErrors({ form: uncertainPublication });
     } finally {
-      setPending(false);
+      window.clearTimeout(timer);
+      if (!signal.aborted) {
+        activeRequest.current = null;
+        setPending(false);
+      }
     }
   }
 

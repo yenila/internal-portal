@@ -15,7 +15,8 @@ const secret = crypto.randomUUID();
 vi.stubEnv("NEXTAUTH_URL", origin);
 vi.stubEnv("AUTH_SECRET", secret);
 const { authOptions } = await import("../src/lib/auth");
-const { proxy } = await import("../src/proxy");
+const { proxy, config } = await import("../src/proxy");
+const authRoute = await import("../src/app/api/auth/[...nextauth]/route");
 const { authorizeAnnouncements } = await import("../src/lib/authorization");
 const { POST } = await import("../src/app/api/register/route");
 const { default: LoginPage } = await import("../src/app/login/page");
@@ -134,7 +135,7 @@ describe("registration", () => {
 
 // Exercise Auth.js itself. Only the Next.js request context and database are fixtures.
 function authClient(options = authOptions) {
-  const handler = NextAuth(options);
+  const handler = options === authOptions ? authRoute : { GET: NextAuth(options), POST: NextAuth(options) };
   const context = createRequire(import.meta.url)("next/headers");
   const cookies = new Map<string, string>();
   const headers = vi.spyOn(context, "headers");
@@ -167,7 +168,8 @@ function authClient(options = authOptions) {
     for (const [key, value] of cookies) req.cookies.set(key, value);
     headers.mockResolvedValue(req.headers);
     jar.mockResolvedValue(req.cookies);
-    const response: Response = await handler(req, {
+    const handle = data ? handler.POST : handler.GET;
+    const response: Response = await handle(req, {
       params: Promise.resolve({ nextauth: path.split("/") }),
     });
     receive(response);
@@ -180,6 +182,39 @@ function authClient(options = authOptions) {
 describe("Auth.js credentials and sessions", () => {
   const user = { id: crypto.randomUUID(), name: "Alex", role: "EMPLOYEE" };
   const login = { email: account.email, password };
+
+  it("ignores browser diagnostic beacons even when they claim a trusted server event", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const { request } = authClient();
+    for (const level of ["error", "warn", "debug"]) {
+      const response = await request("_log", { level, code: "JWT_SESSION_ERROR", message: "private" });
+      expect(response.status).toBe(204);
+    }
+    expect(error).not.toHaveBeenCalled();
+    expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("bounds server diagnostic codes and never prints metadata or unknown identifiers", () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {});
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const logger = authOptions.logger!;
+    logger.error!("SIGNOUT_ERROR", new Error("private signout details"));
+    logger.error!("private\n" + "x".repeat(500), { error: new Error("private"), body: "private" });
+    logger.warn!("NO_SECRET");
+    expect(error.mock.calls).toEqual([["Auth.js", "SIGNOUT_ERROR"], ["Auth.js", "AUTH_ERROR"]]);
+    expect(warn).toHaveBeenCalledExactlyOnceWith("Auth.js", "NO_SECRET");
+  });
+
+  it("matches session-reading pages and APIs while leaving NextAuth and assets alone", async () => {
+    const { unstable_doesMiddlewareMatch: matches } = await import("next/experimental/testing/server");
+    for (const url of ["/", "/register", "/login", "/announcements", "/team", "/api/team", "/api/announcements"]) {
+      expect(matches({ config, url }), url).toBe(true);
+    }
+    for (const url of ["/api/auth/session", "/api/auth/callback/credentials", "/_next/static/example.js"]) {
+      expect(matches({ config, url }), url).toBe(false);
+    }
+  });
 
   it("denies an expired Auth.js session before looking up the account", async () => {
     const { request } = authClient();

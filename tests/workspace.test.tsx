@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
 import type { Announcement } from "../src/app/api/announcements/route";
@@ -25,6 +25,7 @@ function setup(items: Announcement[] = [], admin = false) {
 
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   localStorage.clear();
   request.mockReset();
@@ -281,6 +282,69 @@ it("supports retrying the same draft after a failed publication", async () => {
   expect(await screen.findByText(update.title)).toBeTruthy();
   expect(await screen.findByText("Announcement published.")).toBeTruthy();
   expect(request.mock.calls[1][1]?.body).toEqual(request.mock.calls[2][1]?.body);
+});
+
+it.each(["headers", "body"])("recovers from stalled publication %s and ignores late success", async (stage) => {
+  const { user, fill, title, message, publish } = await openSheet();
+  await fill();
+  const delayed = Promise.withResolvers<Response>();
+  const success = Response.json({ data: update }, { status: 201 });
+  const read = vi.spyOn(success, "json");
+  if (stage === "body") {
+    read.mockImplementation(() => delayed.promise.then(() => ({ data: update })));
+    request.mockResolvedValueOnce(success);
+  } else {
+    request.mockReturnValueOnce(delayed.promise);
+  }
+
+  vi.useFakeTimers();
+  await act(async () => { fireEvent.click(publish); });
+  const signal = request.mock.calls[1][1]?.signal;
+  expect(publish).toHaveProperty("disabled", true);
+  if (stage === "body") expect(read).toHaveBeenCalledOnce();
+  await act(async () => { await vi.advanceTimersByTimeAsync(15_000); });
+  expect(signal?.aborted).toBe(true);
+  expect(publish).toHaveProperty("disabled", false);
+  expect(title.matches(":disabled")).toBe(false);
+  expect(title).toHaveProperty("value", update.title);
+  expect(message).toHaveProperty("value", update.message);
+  expect(screen.getByLabelText("Category")).toHaveProperty("value", update.category);
+  expect(screen.getByText(/timed out.*may have been saved.*refresh the list/i)).toBeTruthy();
+  expect(request).toHaveBeenCalledTimes(2);
+  await act(async () => { delayed.resolve(success); });
+  expect(screen.queryByText("Announcement published.")).toBeNull();
+  vi.useRealTimers();
+  await user.keyboard("{Escape}");
+  expect(screen.queryByRole("dialog")).toBeNull();
+  expect(screen.getAllByRole("article")).toHaveLength(1);
+});
+
+it("aborts pending publication and clears its deadline on unmount", async () => {
+  const { fill, publish } = await openSheet();
+  await fill();
+  request.mockReturnValueOnce(new Promise(() => {}));
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const schedule = vi.spyOn(window, "setTimeout");
+  const cancel = vi.spyOn(window, "clearTimeout");
+  fireEvent.click(publish);
+  const signal = request.mock.calls[1][1]?.signal;
+  expect(signal?.aborted).toBe(false);
+  const deadline = schedule.mock.calls.findIndex(([, delay]) => delay === 15_000);
+  expect(deadline).toBeGreaterThanOrEqual(0);
+  cleanup();
+  expect(signal?.aborted).toBe(true);
+  expect(cancel).toHaveBeenCalledWith(schedule.mock.results[deadline].value);
+  schedule.mockRestore();
+  cancel.mockRestore();
+});
+
+it("does not claim success when a 201 response lacks the confirmed announcement", async () => {
+  const { user, fill, publish } = await openSheet();
+  await fill();
+  request.mockResolvedValueOnce(Response.json({}, { status: 201 }));
+  await user.click(publish);
+  expect(await screen.findByText(/may have been saved/)).toBeTruthy();
+  expect(screen.queryByText("Announcement published.")).toBeNull();
 });
 
 it.each([
