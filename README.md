@@ -1,140 +1,185 @@
 # Internal Portal
 
-Internal Portal is a workplace announcements app built with Next.js 16 App Router, React 19 and TypeScript. Employees and Admins can read and search announcements. Admins can publish them. PostgreSQL on Neon stores users and announcements through Prisma.
+## Overview
 
-## Set up a development database
+Internal Portal is a full-stack web application built with Next.js that provides a central workspace for team announcements. Both Admins and Employees can view, search, filter and sort announcements, while Admins have additional permission to create and publish them. The application also includes a read-only team directory and role-based access control.
 
-1. Use Node.js 24 (24.15.0 or newer for jsdom) and npm. In Neon, create your own empty PostgreSQL 18 development branch and verify its name in the connection dialog. No local PostgreSQL server is needed.
-2. Copy `.env.example` to `.env` in the project root. On PowerShell use `Copy-Item .env.example .env` only if `.env` does not already exist. Copy the two connection strings for the same branch, role and database with TLS enabled.
-   - `DATABASE_URL` uses the pooled host (`-pooler`) for application queries and seeding.
-   - `DIRECT_URL` uses the direct host for Prisma migrations.
-3. Set the authentication variables in the same ignored `.env` before building or running the app.
-   - `NEXTAUTH_URL` is the exact site origin, normally `http://localhost:3000`. Use the same address in your browser. Set the canonical HTTPS origin for a deployment.
-   - `AUTH_SECRET` protects Auth.js sessions. Generate a random value of at least 32 characters.
-   - `ALLOW_DEMO_ADMIN_SIGNUP` is optional and defaults to `false`. Leave it disabled outside isolated assessment demos.
-4. From the repository root, run the following commands. Use `npm.cmd` in PowerShell if script execution is restricted.
+Announcements were chosen as the primary content section to demonstrate a complete creation and viewing workflow while keeping the application focused and manageable.
+
+**Live application:** [internal-portal-navy-six.vercel.app](https://internal-portal-navy-six.vercel.app)
+
+Sign in using one of the demo accounts below, or create a new account as an Admin or Employee.
+
+| Demo account | Role | Email | Demo password |
+| --- | --- | --- | --- |
+| Maya Ellis | Admin | `maya@example.com` | `Demo-Board-2026!` |
+| Theo Silva | Employee | `theo@example.com` | `Demo-Board-2026!` |
+| Nina Patel | Employee | `nina@example.com` | `Demo-Board-2026!` |
+
+## Technology Stack
+
+| Technology | Responsibility |
+| --- | --- |
+| Next.js 16 App Router, React 19, TypeScript | Server-rendered pages, interactive views and API routes |
+| Tailwind CSS 4, shadcn/ui, Radix Dialog | Responsive layouts, local UI components and slide-out panels |
+| NextAuth.js 4.24.15 | Credentials sign-in and encrypted JWT sessions |
+| Zod 4 | Input validation |
+| PostgreSQL, hosted on Neon | Persistent storage and relational constraints |
+| Prisma 7 | Typed database access, schema and migrations |
+| Vitest, React Testing Library | Unit, API and component tests |
+| Vercel | Application hosting, server functions and firewall rules |
+
+## Features
+
+- Register as an Admin or Employee in the demo, sign in and sign out. Server-side checks protect workspace pages and APIs.
+- **Admins** publish a title, category and message with inline validation and a success notification.
+- **Both roles** can search titles, messages and authors, filter by category and sort by date. Switch between a chronological List and a Board grouped by category.
+- Search the read-only Team directory by name to find a colleague's role.
+- On small screens, the sidebar collapses into a menu and the workspace adapts to the available width.
+
+## Project Structure and Architecture
+
+```text
+src/
+  app/
+    layout.tsx, app-shell.tsx       Shared layout and navigation
+    login/, register/               Authentication pages
+    announcements/, team/           Protected pages and interactive views
+    collection.tsx                  Shared data loading and retry controls
+    api/                            Route handlers
+  components/                       Reusable controls and UI primitives
+  lib/
+    auth.ts, authorization.ts       Sessions and permission checks
+    database.ts, prisma.ts          PostgreSQL adapter and Prisma client
+    validation.ts, password.ts      Input schemas and password hashing
+  proxy.ts                          Invalid session cookie recovery
+prisma/                             Schema, migrations and development seed
+tests/                              Vitest suites
+```
+
+Server pages redirect guests to sign in. Client components fetch JSON from route handlers, which check access independently and query PostgreSQL through Prisma. A `User` can author many announcements. The server sets `Announcement.authorId` from the signed-in account.
+
+| Method | Endpoint | Purpose | Access |
+| --- | --- | --- | --- |
+| POST | `/api/register` | Create an account | Public, subject to the Admin signup setting |
+| GET, POST | `/api/auth/[...nextauth]` | Sign in, read the session and sign out | NextAuth.js handles session and CSRF checks |
+| GET | `/api/announcements` | List announcements | Admin or Employee |
+| POST | `/api/announcements` | Publish an announcement | Admin only |
+| GET | `/api/team` | List member IDs, names and roles | Admin or Employee |
+
+## Local Setup
+
+Use Git, Node.js **24.x** (24.15.0 or later for jsdom) and npm. Verified with Node.js 24.16.0 and npm 11.13.0.
+
+### Install dependencies
 
 ```sh
+git clone https://github.com/yenila/internal-portal.git
+cd internal-portal
 npm ci
+```
+
+`npm ci` generates Prisma Client. If PowerShell restricts scripts, use `npm.cmd` in place of `npm`. Copy the template only if `.env` is absent. The PowerShell equivalent is `Copy-Item .env.example .env`.
+
+```sh
+cp .env.example .env
+```
+
+### Configure a development database
+
+Create an empty PostgreSQL database in your own [Neon](https://neon.com/) project. In **Connect**, select your development branch, database and role. Toggle pooling on and off to get both URLs for that selection. Edit `.env` in the project root.
+
+| Variable | Local value |
+| --- | --- |
+| `DATABASE_URL` | Pooled URL (`-pooler` hostname) for the application and seed |
+| `DIRECT_URL` | Direct URL with pooling off for Prisma migrations |
+| `NEXTAUTH_URL` | `http://localhost:3000` |
+| `AUTH_SECRET` | Stable, random secret of at least 32 characters, unique to this environment |
+| `ALLOW_DEMO_ADMIN_SIGNUP` | Defaults to `false` for Employee registration only. Use `true` to offer both roles in an isolated demo. |
+| `SEED_DEVELOPMENT_HOST` | For seeding only, uncomment and enter the direct hostname without protocol, credentials, port or path. |
+
+Generate a local `AUTH_SECRET` once. Keep `.env` out of version control.
+
+```sh
+node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
+```
+
+### Apply migrations and load sample data
+
+Confirm both URLs point to your empty development database. `db:migrate` applies the committed migrations with `prisma migrate deploy`.
+
+```sh
 npm run db:validate
 npm run db:migrate
 npm run db:status
+```
+
+The optional seed requires matching direct and pooled Neon hosts, database and role on port 5432. It accepts only `sslmode=require` or `sslmode=verify-full` and optional `channel_binding=require`. It refuses to run in production mode, on Vercel or with `PGOPTIONS` set.
+
+```sh
+npm run db:seed
+```
+
+A fresh seed creates the three accounts above and two announcements by Maya. Remove `SEED_DEVELOPMENT_HOST` afterward. Maya can sign in even with Admin registration disabled.
+
+**Database compatibility:** The application uses PostgreSQL with Prisma, with Neon as the tested database provider. Other PostgreSQL environments may be used with compatible connection and TLS settings, but have not been verified. The included development seed is specifically configured for Neon.
+
+### Start the application
+
+```sh
 npm run dev -- --hostname localhost
 ```
 
-`db:migrate` applies the checked-in SQL with `prisma migrate deploy`. It requires no shadow database. Review the target before applying migrations. Keep the migration history in Git and never commit real environment files or expose these values through `NEXT_PUBLIC_*`.
+Open [localhost:3000](http://localhost:3000) and sign in or create an account.
 
-## Try authentication
+## Key Design Decisions
 
-Open `/register` to create an Employee account. Admin signup is disabled by default. The registration API rejects direct Admin requests with HTTP 403 when disabled, even if someone changes the form.
+- **Full-stack architecture.** Next.js keeps pages and API routes within a single application, simplifying deployment and enabling shared TypeScript types between the frontend and backend.
+- **Relational storage.** PostgreSQL enforces unique emails and valid author references. Prisma provides typed queries and versioned migrations. Separate databases and credentials isolate development from hosted data.
+- **Authentication.** Credentials sign-in avoids external identity setup. Node.js scrypt hashes each password with an independent random salt. NextAuth.js encrypts eight-hour JWT sessions. The Next.js proxy clears invalid session cookies so users can sign in again.
+- **Authorization.** Looking up the account on each protected request costs a database query, but role changes take effect even while an older session is valid.
+- **Input validation.** The announcement form and API share a Zod schema to keep validation consistent and avoid duplicating rules. The server rejects invalid input before writing to the database.
+- **UI/UX design.** Tailwind CSS provides consistent styling and responsive layouts, while shadcn/ui and Radix provide reusable UI components and accessibility primitives. List and Board views offer flexible ways to browse announcements, and the slide-out publishing form preserves the user's context.
+- **Shared components and state.** Announcements and Team reuse `AppShell`, `SearchInput` and `useCollection` for navigation, search and data fetching. React's local state manages filters and form drafts, avoiding the complexity of a global state management library for a small application. List and Board share one fetched collection to maintain consistency, while the view preference persists in `localStorage`. Loading, error and retry controls provide feedback during API requests.
+- **Publishing.** The workspace adds a post only after server confirmation. On timeout, the form retains the draft and prompts the author to refresh before retrying to avoid duplicates.
 
-**Isolated assessment demo only.** To demonstrate both roles using fictional data, set `ALLOW_DEMO_ADMIN_SIGNUP=true` in the ignored local `.env` and restart the server. Only the exact value `true` enables the role selector and allows anyone who can register to become an Admin. Never enable it on a public or production instance. Disabling it later prevents new Admin signups and leaves existing roles unchanged. The seeded accounts below also work with the flag off.
-
-Sign in at `/login` and verify the name and role on `/announcements`. While signed in, visiting `/`, `/login` or `/register` redirects there. Sign out and revisit `/announcements` or `/` to verify the redirect to `/login`.
-
-Passwords must be 8–128 characters. Spaces are preserved and confirmation must match exactly. The eight-character minimum is a usability choice for this assessment demo. Review the password policy before public deployment.
-
-The JSON endpoint `POST /api/register` requires the configured origin and limits the body to 8 KiB. The database enforces email uniqueness even for concurrent submissions. Auth.js Credentials verifies passwords against Prisma. Auth.js handles CSRF protection, cookies and encrypted JWT sessions without session tables or a database adapter.
-
-## Authorization
-
-Authentication identifies the signed-in user. Authorization determines what that account can do now. Server pages use `getCurrentUser()` in `src/lib/authorization.ts` to verify the NextAuth session and look up the user by ID in PostgreSQL. Only the current database role grants access. React shares the lookup within a server render, never between requests.
-
-| Account | View announcements and Team | Create announcements |
-| --- | --- | --- |
-| Guest | No | No |
-| Employee | Yes | No |
-| Admin | Yes | Yes |
-
-The page uses `canCreateAnnouncements` for presentation only. Each announcement handler calls `authorizeAnnouncements` once. It verifies the session, checks the current database role and supplies the authenticated user ID.
-
-**Session lifetime and roles.** Each JWT expires after eight hours. Reading the session through the Auth.js session endpoint can renew it without refreshing the role claim. The database check prevents a stale claim from granting access after demotion or account removal. Logout clears the current browser's session cookie. There is no centralized JWT revocation, so other copies of a valid token remain usable until expiry.
-
-**Before public deployment**, add shared rate limiting across all instances for login and registration. No rate limiter is included. Anyone who can reach this demo can register as an Employee, and duplicate registration can reveal account existence. Restrict membership with invitations, verify email ownership and provision Admins through a controlled process. Never deploy the seeded accounts publicly or expose real internal data in the demo.
-
-## Using Internal Portal
-
-Sign in and open `/announcements`. Search titles, messages and authors, filter by category or switch between newest and oldest first. Times use the browser’s local time zone. Use the mobile menu to navigate or sign out.
-
-List is the default. Board groups the same results into Action required, Team updates and Events & reminders. Switching views retains search, filters and sorting without a second request. The browser remembers the last view in `localStorage` when available. Invalid or unavailable storage falls back to List.
-
-The shared sidebar and mobile menu live in `src/app/app-shell.tsx`. The server page supplies the verified name, role and creation permission. The client workspace fetches one collection with native `fetch`. React state drives the list, filters and sorting locally. Refresh to load other users' updates. The Admin **New announcement** Sheet validates drafts with the shared Zod schema and inserts the confirmed response once. Publishing preserves the current search, category and sort order. A three-second toast confirms publication even when filters hide the new item.
-
-The [shadcn/ui manual setup](https://ui.shadcn.com/docs/installation/manual) uses Tailwind 4 theme tokens in `src/app/globals.css`, local components in `src/components/ui`, Lucide icons, native selects and Radix Dialog for both Sheets.
-
-### Team directory
-
-The read-only `/team` directory is a small supporting feature beyond the announcements assessment. Employees and Admins can search registered users by name. The protected `GET /api/team` endpoint checks the signed-in account, selects only ID, full name and role, and returns private, non-cacheable JSON ordered by name and then ID. Guests are redirected to sign in on the page and receive HTTP 401 from the API. Both Team and Announcements load a full collection for the small demo dataset.
-
-## Announcements API
-
-Both operations use the signed-in browser's session cookie and return private, non-cacheable JSON. The assessment intentionally supports creation and viewing only. There are no edit or delete operations.
-
-- `GET /api/announcements` returns **200** with `{"data": [...]}` for Employees and Admins. An empty collection is `{"data":[]}`. Results are newest first by `createdAt`, then by descending ID for ties. The small demo dataset fits one response. Add cursor pagination on those keys if it grows.
-- `POST /api/announcements` requires Admin access, an `Origin` matching `NEXTAUTH_URL`, and `Content-Type: application/json`. The body limit is 32 KiB. Title (1–120 characters) and message (1–5,000) are trimmed. Category must be `ACTION_REQUIRED`, `TEAM_UPDATE` or `EVENT_REMINDER`. Extra fields are rejected. The server assigns the author, ID and publication time.
-
-Example POST body
-
-```json
-{
-  "title": "Workshop room change",
-  "message": "Meet in the library at noon.",
-  "category": "EVENT_REMINDER"
-}
-```
-
-Example **201** response. GET returns the same item shape in its array.
-
-```json
-{
-  "data": {
-    "id": "13c43340-2fd9-4199-8add-816a9e77eb9b",
-    "title": "Workshop room change",
-    "message": "Meet in the library at noon.",
-    "category": "EVENT_REMINDER",
-    "createdAt": "2026-12-01T10:00:00.000Z",
-    "author": { "name": "Maya Ellis" }
-  }
-}
-```
-
-Errors include a message and, for field validation, the affected field, e.g. `{"error":"Title is required.","field":"title"}`. Status codes are **400** invalid input, **401** missing or invalid identity, **403** insufficient permission or invalid origin, **413** oversized body, **415** unsupported media type and **500** unexpected server error.
-
-## Optional demo data
-
-Verify the development branch in Neon. In your local `.env`, set `SEED_DEVELOPMENT_HOST` to the **direct hostname only** for that branch, without a protocol, credentials, port or path. Run `npm run db:seed`, then remove the setting. Never set it on Vercel or use these public demo accounts in production.
-
-A fresh seed creates three fictional accounts and two announcements by Maya Ellis, **Timesheets due Friday** and **Office Wi-Fi maintenance**. PostgreSQL supplies the timestamps. Stable IDs and insert-only writes prevent duplicates on repeat runs. Existing posts, accounts and roles are preserved. A conflicting demo identity aborts the transaction.
-
-For seeding, use matching Neon URLs with the same role and database on port 5432. Only `sslmode=require` or `sslmode=verify-full` and `channel_binding=require` are accepted as optional query parameters. Leave `PGOPTIONS` unset.
-
-| Name | Email | Role |
-| --- | --- | --- |
-| Maya Ellis | maya@example.com | Admin |
-| Theo Silva | theo@example.com | Employee |
-| Nina Patel | nina@example.com | Employee |
-
-The development password for all three accounts is `Demo-Board-2026!`. Each password is hashed separately. The seed adds one announcement per category. Stable IDs and insert-only writes preserve existing records on reruns. Conflicting account identities or roles abort the transaction. The script refuses production mode, Vercel and mismatched hosts.
-
-## Design notes
-
-- PostgreSQL enforces normalized, unique emails and the author relationship. A timestamp index supports both chronological sort directions. The initial migration adds an email check alongside Prisma's unique index.
-- Prisma 7 uses the PostgreSQL adapter. Server code imports `prisma` from `@/lib/prisma` to reuse the connection pool during development reloads.
-- Prisma CLI 7.10.1 pins vulnerable transitive dependencies. The scoped npm overrides use `effect@3.22.6` for [regex denial of service](https://github.com/advisories/GHSA-7589-6fvf-x4pw) and `mysql2@3.27.0` for [SQL injection](https://github.com/advisories/GHSA-f763-mv98-7rv9). Remove each override when an upgraded CLI resolves a patched version on its own and a clean install, audit and Prisma checks pass.
-- Zod validates account fields and announcement content. Passwords use Node's asynchronous scrypt with a random salt and timing-safe comparison.
-- `npm ci` generates the ignored Prisma client via `postinstall`, including on Vercel. Install dev dependencies during the build. Regenerate after schema changes with `npm run db:generate`. Builds never migrate or seed the database.
-
-## Checks
+## Testing and Deployment
 
 ```sh
 npm test
 npm run lint
 npm run typecheck
+npm run db:validate
 npm run build
 ```
 
-Uncached production builds need network access to Google Fonts to download Geist through `next/font`.
+**188 automated tests passed across 12 files.** Isolated fixtures cover password verification, session recovery, permissions, input validation, API responses, seed safeguards and UI interactions. Lint, strict TypeScript checks, Prisma validation and the production build passed. Uncached builds need network access to fetch Geist.
 
-Vitest runs without Neon. Use `npm test -- tests/auth.test.ts tests/authorization.test.ts` for authentication and authorization checks. The tests exercise hashing, CSRF, sessions, logout, redirects and permission changes with isolated fixtures. To verify demo data, run the seed twice on a fresh development branch and check that Neon still shows three users and two announcements, all authored by Maya.
+Live checks verified registration, sign-in and logout for both roles. Protected pages redirected guests and protected APIs returned 401. Invalid and duplicate registrations returned 400 and 409 respectively. An Employee's direct request to publish returned 403.
 
-Run `npm test -- tests/announcements.test.ts` for isolated API tests. The component tests in `tests/workspace.test.tsx`, `tests/team.test.tsx` and `tests/auth-form.test.tsx` use React Testing Library and jsdom with simulated requests. For a live check on your development branch, publish a fictional announcement as an Admin and sign in as an Employee to verify read-only visibility. This creates a persistent record.
+At 375 px, an Admin used the mobile navigation and published an announcement. The post survived a refresh and a new sign-in. An Employee could read it in both List and Board views. Temporary test records were removed.
+
+Vercel builds GitHub's `main` branch with Node.js 24.x, `npm ci` and `npm run build`. Functions run in Singapore (`sin1`), alongside the Neon database. Standard Deployment Protection is enabled. The hosted app uses Production-scoped `DATABASE_URL`, `AUTH_SECRET`, `NEXTAUTH_URL` and `ALLOW_DEMO_ADMIN_SIGNUP=true`. Migrations run separately from builds.
+
+The Vercel firewall applies one shared limit of **10 matching POST requests per IP per 60 seconds** to paths starting with `/api/auth/callback/credentials` and the exact path `/api/register`. Live checks confirmed HTTP 429 on both endpoints and recovery after the fixed window.
+
+## Scope and Future Improvements
+
+This release focuses on publishing and reading announcements. The read-only Team directory helps readers identify colleagues.
+
+**Demo access.** Preconfigured demo accounts and open registration allow visitors to explore both Admin and Employee workflows. The demo accounts share a publicly documented password, and visitors can register for either role. For organizational use, registration would be invitation-based and Admin assignment would be restricted. The hosted demo is intended for sample data only.
+
+### Future improvements
+
+- Authorized editing and deletion of announcements.
+- Invitation-based registration, email verification, password reset and account recovery.
+- Restricted Admin assignment, user and role management, and audit logging.
+- Expanded monitoring and abuse prevention beyond per-IP rate limits.
+
+## Screenshots
+
+| Sign in | Create an account |
+| --- | --- |
+| ![Sign-in form with email and password fields](docs/screenshots/login.png) | ![Registration form with the Employee role selected](docs/screenshots/register.png) |
+| **Announcements · List**<br>![Announcements sorted newest first with search and category filters](docs/screenshots/announcements-list.png) | **Announcements · Board**<br>![The same announcements grouped into three category columns](docs/screenshots/announcements-board.png) |
+| **New announcement**<br>![Admin publishing form with title, category and message fields](docs/screenshots/new-announcement.png) | **Team directory**<br>![Searchable directory listing the three sample team members and their roles](docs/screenshots/team.png) |
